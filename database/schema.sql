@@ -1,5 +1,7 @@
 -- =====================================================================
---  LoRa Environment Monitor — MySQL / MariaDB schema (v2)
+--  LoRa Environment Monitor — MySQL / MariaDB schema (v3)
+--  Safe to run again: every statement uses IF NOT EXISTS, so running it on a
+--  v2 database just adds the v3 tables (users, alerts, ...).
 --  Run in phpMyAdmin (SQL tab) or:  mysql -u root -p < database/schema.sql
 -- =====================================================================
 
@@ -55,15 +57,102 @@ CREATE TABLE IF NOT EXISTS test_runs (
   ended_at    DATETIME     NULL
 ) ENGINE=InnoDB;
 
+-- =====================================================================
+--  v3: accounts, alerts, nodes, settings, audit trail
+-- =====================================================================
+
+-- Dashboard user accounts. Roles: admin (everything), operator (acknowledge
+-- alerts), viewer (read only). Passwords are stored as PHP password_hash().
+CREATE TABLE IF NOT EXISTS users (
+  id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  username        VARCHAR(32)  NOT NULL UNIQUE,
+  password_hash   VARCHAR(255) NOT NULL,
+  role            VARCHAR(10)  NOT NULL DEFAULT 'viewer',
+  is_active       TINYINT(1)   NOT NULL DEFAULT 1,
+  must_change_pw  TINYINT(1)   NOT NULL DEFAULT 0,
+  failed_logins   INT          NOT NULL DEFAULT 0,
+  locked_until    DATETIME     NULL,
+  last_login_at   DATETIME     NULL,
+  created_at      DATETIME     NOT NULL
+) ENGINE=InnoDB;
+
+-- Every login attempt (used for per-IP rate limiting).
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ip           VARCHAR(45) NOT NULL,
+  username     VARCHAR(64) NULL,
+  success      TINYINT(1)  NOT NULL,
+  attempted_at DATETIME    NOT NULL,
+  KEY idx_ip_time (ip, attempted_at)
+) ENGINE=InnoDB;
+
+-- Who did what: logins, logouts, settings changes, user changes, alert acknowledgements.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id    INT UNSIGNED NULL,
+  username   VARCHAR(64)  NULL,
+  action     VARCHAR(40)  NOT NULL,
+  details    VARCHAR(500) NULL,
+  ip         VARCHAR(45)  NULL,
+  created_at DATETIME     NOT NULL,
+  KEY idx_created (created_at)
+) ENGINE=InnoDB;
+
+-- Threshold rules checked on every incoming reading (defaults are inserted
+-- automatically by the web app the first time it runs).
+CREATE TABLE IF NOT EXISTS alert_rules (
+  id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  metric     VARCHAR(20)  NOT NULL,          -- temperature, humidity, pressure, battery, rssi, snr
+  operator   CHAR(1)      NOT NULL,          -- '>' or '<'
+  threshold  DECIMAL(8,2) NOT NULL,
+  hysteresis DECIMAL(8,2) NOT NULL DEFAULT 0,-- value must recover this far before the alert clears
+  severity   VARCHAR(10)  NOT NULL DEFAULT 'warning',   -- warning | critical
+  enabled    TINYINT(1)   NOT NULL DEFAULT 1,
+  label      VARCHAR(80)  NOT NULL
+) ENGINE=InnoDB;
+
+-- Raised alerts. An alert is active while resolved_at IS NULL.
+CREATE TABLE IF NOT EXISTS alerts (
+  id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  node_id         VARCHAR(8)   NOT NULL,
+  rule_key        VARCHAR(20)  NOT NULL,     -- 'rule:<id>', 'offline', 'sensor', 'pdr'
+  severity        VARCHAR(10)  NOT NULL,
+  message         VARCHAR(200) NOT NULL,
+  value           DECIMAL(10,2) NULL,
+  started_at      DATETIME     NOT NULL,
+  last_seen_at    DATETIME     NOT NULL,
+  resolved_at     DATETIME     NULL,
+  acknowledged_by VARCHAR(32)  NULL,
+  acknowledged_at DATETIME     NULL,
+  KEY idx_open (resolved_at, node_id, rule_key)
+) ENGINE=InnoDB;
+
+-- Friendly names and locations for sender nodes.
+CREATE TABLE IF NOT EXISTS nodes (
+  node_id    VARCHAR(8)   PRIMARY KEY,
+  name       VARCHAR(60)  NOT NULL,
+  location   VARCHAR(120) NULL,
+  updated_at DATETIME     NOT NULL
+) ENGINE=InnoDB;
+
+-- Simple key/value settings edited on the Settings page.
+CREATE TABLE IF NOT EXISTS settings (
+  name  VARCHAR(40)  PRIMARY KEY,
+  value VARCHAR(200) NOT NULL
+) ENGINE=InnoDB;
+
 -- ---------------------------------------------------------------------
---  Least-privilege database user for the PHP API (do not use root).
+--  Least-privilege database user for the web app (do not use root).
+--  It can read and write rows but cannot create, drop or alter tables.
 --  Change the password, then put the same values in web/config.php.
 -- ---------------------------------------------------------------------
 CREATE USER IF NOT EXISTS 'lora_app'@'localhost' IDENTIFIED BY 'change-this-password';
-GRANT SELECT, INSERT ON env_monitor_db.readings   TO 'lora_app'@'localhost';
-GRANT SELECT, INSERT ON env_monitor_db.ingest_log TO 'lora_app'@'localhost';
-GRANT SELECT         ON env_monitor_db.test_runs  TO 'lora_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON env_monitor_db.* TO 'lora_app'@'localhost';
 FLUSH PRIVILEGES;
+
+-- After this, create the first admin account: open the dashboard (it shows a
+-- one-time setup page while no users exist) or run:
+--   C:\xampp\php\php.exe tools\create_user.php admin yourname
 
 -- Example: mark a range-test point (run in phpMyAdmin when you start/stop it)
 -- INSERT INTO test_runs (name, kind, node_id, distance_m, environment, sf, started_at)

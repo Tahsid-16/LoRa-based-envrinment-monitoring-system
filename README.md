@@ -6,15 +6,18 @@
 ![ESP32](https://img.shields.io/badge/ESP32-Arduino_core_3.x-green)
 ![LoRa](https://img.shields.io/badge/LoRa-SX1278_433MHz-blue)
 ![PHP](https://img.shields.io/badge/Backend-PHP_8_/_MySQL-purple)
-![Status](https://img.shields.io/badge/Status-v2_in_testing-orange)
+![Status](https://img.shields.io/badge/Status-v3_in_testing-orange)
 
-> **Version 2.** Adds the gateway firmware that was missing from v1, packet sequence numbers for
+> **Version 3** turns the dashboard into a multi-user product: login/logout, roles, user management,
+> configurable alerts with live notifications, node naming and an activity log.
+> **Version 2** added the gateway firmware that was missing from v1, packet sequence numbers for
 > packet-loss measurement, link-quality logging (RSSI/SNR), a secured ingest API, deep sleep on the
-> sender, an upgraded dashboard, and scripts for the range, accuracy and power experiments.
+> sender, and scripts for the range, accuracy and power experiments.
 > See [PROJECT_PLAN.md](PROJECT_PLAN.md) for objectives and test plans.
 > Range, accuracy and power figures are **not yet measured** — fill them in from `docs/results/`.
 
 ## Contents
+- [Product features](#-product-features)
 - [How it works](#-how-it-works)
 - [Repository layout](#-repository-layout)
 - [Hardware and wiring](#-hardware-and-wiring)
@@ -23,6 +26,17 @@
 - [API reference](#-api-reference)
 - [Troubleshooting](#-troubleshooting)
 - [Team](#-team)
+
+## ✨ Product features
+
+| Area | What you get |
+|---|---|
+| **Accounts** | Login / logout, first-run setup page, three roles: **Administrator** (everything), **Operator** (can acknowledge alerts), **Viewer** (read only). Admins create users with a one-time temporary password that must be changed at first login, reset passwords, change roles, disable, unlock or delete accounts. |
+| **Security** | Passwords hashed with `password_hash` (bcrypt). Session cookie is HttpOnly + SameSite, new session id at login, 30 min idle / 12 h maximum session. CSRF token on every form and on POST API calls. Account locks for 15 min after 5 wrong passwords; an IP is throttled after 20 failures in 15 min. Content-Security-Policy, no framing, prepared SQL everywhere, all output escaped. Can't delete/disable yourself or remove the last admin. |
+| **Alerts** | Threshold rules checked on every reading (temperature, humidity, pressure, battery, RSSI, SNR) with warning/critical severity and hysteresis so alerts don't flap. Built-in checks: **node offline**, **sensor not responding**, **packet loss**. Alerts clear automatically when the value recovers; operators acknowledge them. Defaults are created on first run and editable under **Settings**. |
+| **Notifications** | Red/amber alert strip on the dashboard, affected cards outlined, alert count badge in the menu and the browser tab title, pop-up toasts for new alerts on every page, optional alert sound (🔔 button). |
+| **Pages** | Dashboard · Alerts (active + history with filters) · Settings (site name, offline time, packet-loss level, alert rules, node names/locations) · Users · Activity (audit log of logins, lockouts, user and settings changes, acknowledgements, plus rejected gateway requests) · My account (change password, recent sign-ins). |
+| **Tools** | `tools/create_user.php` (create users / recover a locked-out admin from the command line), `tools/check_alerts.php` (run offline checks from Windows Task Scheduler even when nobody has the dashboard open). |
 
 ## 🏗️ How it works
 
@@ -65,18 +79,29 @@ firmware/
   lora_receiver/config.example.h     copy to config.h: Wi-Fi, server URL, API key (git-ignored)
   power_logger/power_logger.ino      INA219 current logger for the power experiment
 web/                                 copy this folder to C:\xampp\htdocs\lora-monitor\
-  index.html                         dashboard
-  api/ingest.php                     POST endpoint for the gateway (secured)
-  api/readings.php                   readings as JSON or CSV (filters: node, time range, test run)
-  api/stats.php                      per-node health: PDR, RSSI/SNR, last seen, rejected requests
-  lib/bootstrap.php                  shared DB/config helpers (blocked from the web)
+  index.php                          dashboard (login required)
+  login.php, logout.php, setup.php   sign in / out, first-run admin creation
+  alerts.php                         active alerts + history, acknowledge
+  settings.php, users.php, audit.php administrator pages
+  account.php                        change own password, recent sign-ins
+  api/ingest.php                     POST endpoint for the gateway (API key) + alert evaluation
+  api/readings.php                   readings as JSON or CSV (login required)
+  api/stats.php                      per-node health + active alerts (login required)
+  api/alerts.php                     alert list / acknowledge (login required)
+  assets/                            app.css, app.js (theme, badge, toasts, sound), dashboard.js
+  lib/                               auth, alerts, stats, layout, DB helpers (blocked from the web)
   config.example.php                 copy to config.php: DB login + API keys (git-ignored)
+tools/
+  create_user.php                    create users / reset a password from the command line
+  check_alerts.php                   offline + packet-loss check for Windows Task Scheduler
 database/
   schema.sql                         MySQL schema + least-privilege user
   migrate_v1_to_v2.sql               keeps old v1 data as readings_v1
 tests/
-  run_api_tests.py                   runs the API test suite on a temporary SQLite DB (no MySQL needed)
-  api_test.py                        security/validation tests T1–T18 + read endpoints
+  run_api_tests.py                   runs both test suites on a temporary SQLite DB (no MySQL needed)
+  api_test.py                        gateway ingest security/validation + read endpoints
+  app_test.py                        login, roles, lockout, users, CSRF, alerts (39 checks)
+  web_client.py                      cookie-keeping HTTP client used by the tests
   fake_gateway.py                    sends SIMULATED readings (testing/demo only — never for the report)
   serial_logger.py                   saves ESP32 serial output with PC timestamps
 analysis/
@@ -123,6 +148,7 @@ Board package **esp32 by Espressif (3.x)**, board **ESP32 Dev Module**. Librarie
 1. Start **Apache** and **MySQL** in the XAMPP Control Panel.
 2. phpMyAdmin → SQL tab → paste and run [`database/schema.sql`](database/schema.sql).
    Change the `lora_app` password in the file first.
+   - Upgrading from v2? Just run `schema.sql` again — it only adds the new tables.
    - Upgrading from v1? Run [`database/migrate_v1_to_v2.sql`](database/migrate_v1_to_v2.sql) first; it keeps the old data in `readings_v1`.
 
 ### 3. Web server
@@ -131,8 +157,20 @@ Board package **esp32 by Espressif (3.x)**, board **ESP32 Dev Module**. Librarie
    ```powershell
    C:\xampp\php\php.exe -r "echo bin2hex(random_bytes(24));"
    ```
-3. Open http://localhost/lora-monitor/ — it shows **NO DATA** until the gateway sends something.
-4. Optional check without hardware (adds a simulated node `SIM1`; delete it afterwards with
+3. Open http://localhost/lora-monitor/. The first time, a **setup page** asks you to create the
+   administrator account — do this straight after installing, because anyone who can reach the page
+   before you could create it. Alternatively create the admin from the command line:
+   ```powershell
+   C:\xampp\php\php.exe tools\create_user.php admin yourname --config=C:\xampp\htdocs\lora-monitor\config.php
+   ```
+   Then add team members under **Users**. The dashboard shows **NO DATA** until the gateway sends something.
+4. Optional: offline alerts are also checked whenever someone has the dashboard open. To check them
+   when nobody is watching, add a Windows Task Scheduler job every 5 minutes running
+   `C:\xampp\php\php.exe` with arguments `"<repo>\tools\check_alerts.php" --config=C:\xampp\htdocs\lora-monitor\config.php`.
+5. Using it from other computers or phones on the network: open `http://<PC IP>/lora-monitor/`.
+   Passwords then travel unencrypted over Wi-Fi; for anything beyond the lab LAN, enable HTTPS in
+   XAMPP (the session cookie automatically becomes `Secure` over HTTPS).
+6. Optional check without hardware (adds a simulated node `SIM1`; delete it afterwards with
    `DELETE FROM readings WHERE node_id='SIM1';`):
    ```powershell
    python tests/fake_gateway.py --url http://localhost/lora-monitor --key YOUR_KEY --count 50 --interval 1
@@ -157,13 +195,12 @@ Upload `firmware/lora_sender/lora_sender.ino`. Settings at the top of the file:
 
 Within one interval the gateway prints `RX,...,OK` and the dashboard turns **LIVE**.
 
-### 6. Run the automated API tests
+### 6. Run the automated tests
 ```powershell
 python tests/run_api_tests.py
 ```
-Runs 22 security and validation tests on a temporary SQLite database (XAMPP's PHP is used automatically).
-To test your real XAMPP install instead: `python tests/api_test.py --url http://localhost/lora-monitor --key YOUR_KEY`
-(this adds rows for node `TEST`).
+Runs 62 checks (23 API security/validation + 39 login, roles, lockout, user management, CSRF and alert
+checks) on a temporary SQLite database, using XAMPP's PHP automatically. Nothing touches your real database.
 
 ## 🔬 Running the experiments
 
@@ -196,9 +233,12 @@ Graphs are produced when matplotlib is installed: `pip install matplotlib`.
 |---|---|---|
 | `api/ingest.php` | POST | store one reading. `201` saved · `400` invalid · `401` bad key · `403` gateway mismatch · `405` · `409` duplicate · `413` too large · `415` not JSON |
 | `api/readings.php` | GET | `node`, `limit`, `from`, `to`, `run`, `format=csv` |
-| `api/stats.php` | GET | per node: PDR, lost packets, avg/min RSSI, avg SNR, interval, seconds since last packet |
+| `api/stats.php` | GET | per node: PDR, lost packets, avg/min RSSI, avg SNR, interval, seconds since last packet, active alerts |
+| `api/alerts.php` | GET / POST | active alerts; POST `{"action":"ack","id":N}` or `{"action":"ack_all"}` with `X-CSRF-Token` (operator/admin) |
 
-Rejected requests are stored in the `ingest_log` table.
+`ingest.php` authenticates gateways with the API key; every other endpoint needs a logged-in dashboard
+session and answers `401` otherwise. Rejected ingest requests are stored in the `ingest_log` table and
+shown on the **Activity** page.
 
 ## 🔧 Troubleshooting
 
@@ -212,6 +252,10 @@ Rejected requests are stored in the `ingest_log` table.
 | Dashboard shows **STALE** | no packet for 3× the send interval: sender battery, range, gateway Wi-Fi |
 | Sender `BMP280 not found` | SDA/SCL swapped, or 3.3 V missing; packet is still sent with the other values |
 | Battery shows `--` | no divider on GPIO 35 (expected if not fitted) |
+| "Account locked" | wait 15 min, or an admin clicks **Unlock** on the Users page |
+| All admins locked out / password forgotten | `C:\xampp\php\php.exe tools\create_user.php --reset NAME --config=...` prints a new temporary password |
+| Logged out every 30 minutes | that's the idle timeout; keeping the dashboard open keeps you logged in (up to 12 h) |
+| No alert sound | click 🔕 once to turn it on; browsers only allow sound after you click something on the page |
 
 ## 👥 Team
 

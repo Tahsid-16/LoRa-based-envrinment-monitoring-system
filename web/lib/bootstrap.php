@@ -73,3 +73,66 @@ function typed_reading(array $row): array
 }
 
 const NODE_ID_PATTERN = '/^[A-Za-z0-9_-]{1,8}$/';
+
+// ---------------------------------------------------------------- small helpers
+
+/** Current time as 'Y-m-d H:i:s' in the configured time zone (used for all v3 timestamps). */
+function now_str(int $offsetSeconds = 0): string
+{
+    app_config();   // make sure the time zone is set
+    return date('Y-m-d H:i:s', time() + $offsetSeconds);
+}
+
+/** Escape text for HTML output. */
+function h(mixed $v): string
+{
+    return htmlspecialchars((string)($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function client_ip(): string
+{
+    return (string)($_SERVER['REMOTE_ADDR'] ?? 'cli');
+}
+
+/** Settings stored in the settings table, with defaults. */
+const SETTING_DEFAULTS = [
+    'offline_minutes' => '5',      // node "offline" alert when no packet for this long (and 3x its interval)
+    'pdr_warning'     => '80',     // packet delivery ratio (%) below which a warning is raised
+    'site_name'       => 'Byte Us LoRa Environment Monitor',
+];
+
+function setting(string $name): string
+{
+    static $cache = null;
+    if ($cache === null) {
+        $cache = SETTING_DEFAULTS;
+        foreach (db()->query('SELECT name, value FROM settings') as $r) {
+            $cache[$r['name']] = (string)$r['value'];
+        }
+    }
+    return $cache[$name] ?? '';
+}
+
+function save_setting(string $name, string $value): void
+{
+    $pdo = db();
+    $st = $pdo->prepare('UPDATE settings SET value = ? WHERE name = ?');
+    $st->execute([$value, $name]);
+    if ($st->rowCount() === 0) {
+        $exists = $pdo->prepare('SELECT 1 FROM settings WHERE name = ?');
+        $exists->execute([$name]);
+        if (!$exists->fetchColumn()) {
+            $pdo->prepare('INSERT INTO settings (name, value) VALUES (?, ?)')->execute([$name, $value]);
+        }
+    }
+}
+
+/** Friendly node names: node_id => ['name' => ..., 'location' => ...]. */
+function node_names(): array
+{
+    $out = [];
+    foreach (db()->query('SELECT node_id, name, location FROM nodes') as $r) {
+        $out[$r['node_id']] = ['name' => $r['name'], 'location' => $r['location']];
+    }
+    return $out;
+}

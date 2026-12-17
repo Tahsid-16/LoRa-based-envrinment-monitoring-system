@@ -2,8 +2,8 @@
 API security and validation tests for web/api/ingest.php (test plan T1-T9, report section 6.4),
 plus checks of readings.php and stats.php.
 
-Run against your XAMPP server:
-    python tests/api_test.py --url http://localhost/lora-monitor --key YOUR_API_KEY
+Run against your XAMPP server (a dashboard account is needed for the read endpoints):
+    python tests/api_test.py --url http://localhost/lora-monitor --key YOUR_API_KEY --user NAME --password PASS
 
 Or run everything automatically on a throw-away SQLite database:
     python tests/run_api_tests.py
@@ -18,6 +18,8 @@ import random
 import sys
 import urllib.error
 import urllib.request
+
+from web_client import Session
 
 
 def request(method, url, body=None, headers=None):
@@ -35,6 +37,8 @@ def main():
     ap.add_argument("--url", required=True, help="base URL of the web folder, e.g. http://localhost/lora-monitor")
     ap.add_argument("--key", required=True, help="a valid API key from web/config.php")
     ap.add_argument("--gateway", default="GW1", help="gateway id that belongs to --key")
+    ap.add_argument("--user", required=True, help="dashboard username (any role)")
+    ap.add_argument("--password", required=True)
     args = ap.parse_args()
 
     base = args.url.rstrip("/")
@@ -75,7 +79,9 @@ def main():
     check("T6", "Humidity out of range (150 %)", s, 400)
 
     s, b, _ = request("POST", ingest, reading(3, t_bmp="25'); DROP TABLE readings;--"), jh)
-    _, rb, _ = request("GET", base + "/api/readings.php?node=TEST&limit=5")
+    sess = Session(base)
+    sess.login(args.user, args.password)
+    _, rb, _ = sess.get("api/readings.php?node=TEST&limit=5")
     table_ok = '"status":"ok"' in rb.replace(" ", "")
     check("T7", "SQL injection in a number field", s, 400, table_ok, "readings table still answers")
 
@@ -111,23 +117,26 @@ def main():
     s, b, _ = request("POST", ingest, reading(11, t_bmp=None, vbat_mv=None), jh)
     check("T18", "Partial reading (BMP280 missing) accepted", s, 201)
 
-    # ---- read endpoints ----
+    # ---- read endpoints (logged in) ----
+    s, b, _ = request("GET", base + "/api/readings.php?node=TEST")
+    check("R0", "Read endpoint without login", s, 401)
+
     # seq stored so far for this boot: 0, 4, 11  -> expected 12, received 3
-    s, b, _ = request("GET", base + "/api/readings.php?node=TEST&limit=1000")
+    s, b, _ = sess.get("api/readings.php?node=TEST&limit=1000")
     rows = [r for r in json.loads(b).get("readings", []) if r["boot_id"] == boot] if s == 200 else []
     check("R1", "readings.php returns the stored rows", s, 200, sorted(r["seq"] for r in rows) == [0, 4, 11],
           f"seqs={sorted(r['seq'] for r in rows)}")
 
-    s, b, h = request("GET", base + "/api/readings.php?node=TEST&format=csv&limit=10")
+    s, b, h = sess.get("api/readings.php?node=TEST&format=csv&limit=10")
     check("R2", "CSV export", s, 200, b.startswith("id,node_id,boot_id,seq") and "text/csv" in h.get("Content-Type", ""))
 
-    s, b, _ = request("GET", base + "/api/readings.php?limit=abc")
+    s, b, _ = sess.get("api/readings.php?limit=abc")
     check("R3", "Bad limit parameter rejected", s, 400)
 
-    s, b, _ = request("GET", base + "/api/readings.php?node=x%27%20OR%201%3D1")
+    s, b, _ = sess.get("api/readings.php?node=x%27%20OR%201%3D1")
     check("R4", "Injection in node parameter rejected", s, 400)
 
-    s, b, _ = request("GET", base + "/api/stats.php")
+    s, b, _ = sess.get("api/stats.php")
     ok = False
     if s == 200:
         st = json.loads(b)

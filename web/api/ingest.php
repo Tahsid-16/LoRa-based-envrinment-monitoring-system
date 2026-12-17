@@ -9,9 +9,11 @@
  *   - strict schema: required fields, exact JSON types, value ranges, no unknown fields (400)
  *   - prepared statement insert; repeated packet (node_id, boot_id, seq) -> 409, so gateway retries are safe
  *   - every rejection is written to the ingest_log table; DB error details never reach the client
+ *   - after saving, the reading is checked against the alert rules (lib/alerts.php)
  */
 declare(strict_types=1);
 require __DIR__ . '/../lib/bootstrap.php';
+require __DIR__ . '/../lib/alerts.php';
 
 $rawBody = '';
 
@@ -148,4 +150,13 @@ try {
     reject(500, 'Database error');
 }
 
-json_out(201, ['status' => 'ok', 'id' => (int)db()->lastInsertId()]);
+$id = (int)db()->lastInsertId();
+
+// 7. Check alert rules. A problem here must never make the gateway resend the reading.
+try {
+    evaluate_reading($clean);
+} catch (Throwable $e) {
+    error_log('LoRa monitor alert check failed: ' . $e->getMessage());
+}
+
+json_out(201, ['status' => 'ok', 'id' => $id]);

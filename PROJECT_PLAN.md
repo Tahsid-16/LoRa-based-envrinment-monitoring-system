@@ -3,6 +3,8 @@
 **Team:** Byte Us · **Plan written:** 7 December 2026 · **Status:** Software built (WP1–WP4, WP8, analysis tools); hardware tests and report still to do
 
 > **Progress, 7 Dec 2026.** Code for WP1 (gateway), WP2 (sender), WP3 (secure API), WP4 (dashboard) and WP8 (repo layout, schema, LICENSE, README) is in the repository, plus scripts for WP5–WP7 (`tests/serial_logger.py`, `firmware/power_logger`, `analysis/*.py`). Verified so far: all three sketches compile for ESP32; the packet encode/decode logic passes a PC test; the API passes 22/22 automated tests (`python tests/run_api_tests.py`); the dashboard was checked with simulated data. **Not yet verified on real hardware or on MySQL** — that is the first job of week 1 (milestone M1).
+>
+> **Progress, 17 Dec 2026 (v3).** The dashboard is now a multi-user product: login/logout, roles (admin / operator / viewer), user management with temporary passwords, account lockout, CSRF protection and security headers, configurable alert rules with hysteresis plus offline / sensor-fault / packet-loss alerts, live notifications (badge, toasts, sound), node names, settings and an activity log. 62 automated checks pass (`python tests/run_api_tests.py`). Still not run on MySQL or real hardware.
 
 This plan turns the current prototype into a version that is complete, secure and **backed by measured evidence**. It answers each point of the reviewer feedback on the report (`232-115-147_Section-D.pdf`) and fixes the gaps found in this repository.
 

@@ -1,6 +1,7 @@
 <?php
 /*
  * GET /api/readings.php — readings for the dashboard and for experiment exports.
+ * Requires a logged-in dashboard user (any role).
  *
  * Parameters (all optional):
  *   node=N1                  only this sender node
@@ -11,12 +12,14 @@
  *   format=csv               download as CSV (for Excel / analysis scripts) instead of JSON
  */
 declare(strict_types=1);
-require __DIR__ . '/../lib/bootstrap.php';
+require __DIR__ . '/../lib/auth.php';
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     header('Allow: GET');
     json_out(405, ['status' => 'error', 'error' => 'Method not allowed, use GET']);
 }
+require_login_api();
+session_write_close();   // release the session lock so parallel dashboard requests don't wait
 
 function bad(string $msg): never
 {
