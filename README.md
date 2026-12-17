@@ -18,6 +18,7 @@
 
 ## Contents
 - [Product features](#-product-features)
+- [Quick demo](#-quick-demo-no-hardware-needed)
 - [How it works](#-how-it-works)
 - [Repository layout](#-repository-layout)
 - [Hardware and wiring](#-hardware-and-wiring)
@@ -37,6 +38,16 @@
 | **Notifications** | Red/amber alert strip on the dashboard, affected cards outlined, alert count badge in the menu and the browser tab title, pop-up toasts for new alerts on every page, optional alert sound (🔔 button). |
 | **Pages** | Dashboard · Alerts (active + history with filters) · Settings (site name, offline time, packet-loss level, alert rules, node names/locations) · Users · Activity (audit log of logins, lockouts, user and settings changes, acknowledgements, plus rejected gateway requests) · My account (change password, recent sign-ins). |
 | **Tools** | `tools/create_user.php` (create users / recover a locked-out admin from the command line), `tools/check_alerts.php` (run offline checks from Windows Task Scheduler even when nobody has the dashboard open). |
+
+## 🚀 Quick demo (no hardware needed)
+
+```powershell
+python tests/run_demo.py
+```
+Opens a local copy at **http://127.0.0.1:8080** with two simulated sensor nodes sending live data
+(login `demo` / `Demo-pass-2026`, demo database only). Node SIM2 slowly heats up so you can watch alerts
+appear. Uses XAMPP's PHP and a throw-away SQLite database in `tests/.tmp/`; stop with Ctrl+C.
+The data is simulated: never use it in the report.
 
 ## 🏗️ How it works
 

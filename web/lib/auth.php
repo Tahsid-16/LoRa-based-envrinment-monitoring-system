@@ -68,7 +68,9 @@ function current_user(): ?array
     $st = db()->prepare('SELECT id, username, role, is_active, must_change_pw, last_login_at FROM users WHERE id = ?');
     $st->execute([(int)$_SESSION['uid']]);
     $row = $st->fetch();
-    if (!$row || !(int)$row['is_active']) {           // account deleted or disabled while logged in
+    // The session must belong to this installation and this exact account (PHP keeps all sessions of a
+    // computer in one folder, so another site on the same server could otherwise hand us its session).
+    if (!$row || !(int)$row['is_active'] || ($_SESSION['app'] ?? '') !== app_instance_id() || ($_SESSION['uname'] ?? '') !== $row['username']) {
         end_session();
         return null;
     }
@@ -77,6 +79,12 @@ function current_user(): ?array
     $row['must_change_pw'] = (bool)(int)$row['must_change_pw'];
     $user = $row;
     return $user;
+}
+
+/** Identifies this installation (its database), so sessions from another site on the same server are ignored. */
+function app_instance_id(): string
+{
+    return hash('sha256', 'lora-monitor|' . (string)(app_config()['db_dsn'] ?? ''));
 }
 
 function can(?array $user, string $perm): bool
@@ -317,6 +325,8 @@ function attempt_login(string $username, string $password): ?string
     start_session();
     session_regenerate_id(true);           // new session id after login (prevents session fixation)
     $_SESSION['uid'] = (int)$u['id'];
+    $_SESSION['uname'] = $u['username'];
+    $_SESSION['app'] = app_instance_id();
     $_SESSION['login_time'] = $_SESSION['last_activity'] = time();
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
     $_SESSION['prev_login'] = $u['last_login_at'];
