@@ -1,0 +1,5 @@
+# Block direct web access to configuration and hidden files
+<FilesMatch "^(config(\.example)?\.php|\..*)$">
+    Require all denied
+</FilesMatch>
+Options -Indexes

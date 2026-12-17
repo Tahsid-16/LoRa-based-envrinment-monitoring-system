@@ -1,0 +1,9 @@
+# Secrets — never commit these
+web/config.php
+firmware/lora_receiver/config.h
+
+# Local test databases and build output
+*.sqlite
+tests/.tmp/
+build/
+__pycache__/

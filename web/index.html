@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Byte Us | LoRa Environment Monitor</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --panel-2: #273449; --text: #e2e8f0; --muted: #94a3b8;
+    --border: #334155; --accent: #60a5fa; --ok: #22c55e; --warn: #f59e0b; --bad: #ef4444;
+    --grid: rgba(148, 163, 184, .15);
+    --radius: 14px; --shadow: 0 6px 20px rgba(0,0,0,.35);
+  }
+  [data-theme="light"] {
+    --bg: #f1f5f9; --panel: #ffffff; --panel-2: #f8fafc; --text: #0f172a; --muted: #64748b;
+    --border: #e2e8f0; --accent: #2563eb; --grid: rgba(100, 116, 139, .18); --shadow: 0 4px 14px rgba(15,23,42,.08);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 22px; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; }
+  .container { max-width: 1300px; margin: auto; }
+  header { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  header h1 { margin: 0; font-size: 1.5rem; color: var(--accent); }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: .9rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  select, button, a.btn {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 12px; font: inherit; font-size: .9rem; cursor: pointer; text-decoration: none;
+  }
+  button:hover, a.btn:hover, select:hover { border-color: var(--accent); }
+  .status-bar { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; background: var(--panel); border: 1px solid var(--border);
+                border-radius: var(--radius); padding: 10px 16px; margin-bottom: 16px; font-size: .9rem; color: var(--muted); }
+  .status-bar b { color: var(--text); font-weight: 600; }
+  .badge { padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: .8rem; color: #fff; }
+  .badge.ok { background: var(--ok); } .badge.stale { background: var(--bad); } .badge.wait { background: var(--muted); }
+  .error-banner { display: none; background: var(--bad); color: #fff; padding: 10px 16px; border-radius: var(--radius); margin-bottom: 16px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .card { border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); color: #fff; position: relative; min-height: 128px; }
+  .card h2 { margin: 0; font-size: 1rem; font-weight: 600; opacity: .95; }
+  .card .value { font-size: 2.6rem; font-weight: 700; margin: 6px 0 2px; line-height: 1.1; }
+  .card .value small { font-size: 1rem; font-weight: 500; opacity: .9; margin-left: 4px; }
+  .card .sub { font-size: .85rem; opacity: .9; }
+  .temp { background: linear-gradient(135deg, #ef4444, #b91c1c); }
+  .hum  { background: linear-gradient(135deg, #10b981, #047857); }
+  .pres { background: linear-gradient(135deg, #3b82f6, #1d4ed8); }
+  .sys  { background: var(--panel); color: var(--text); border: 1px solid var(--border); }
+  .sys .sub { color: var(--muted); opacity: 1; }
+  .sys .value.good { color: var(--ok); } .sys .value.fair { color: var(--warn); } .sys .value.poor { color: var(--bad); }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .chart-box { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+               padding: 16px 18px; height: 400px; display: flex; flex-direction: column; }
+  .chart-box h3 { margin: 0 0 8px; font-size: 1.05rem; }
+  .chart-wrap { position: relative; flex: 1; min-height: 0; }
+  .toggles { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 8px; font-size: .85rem; }
+  .switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+  .switch input { appearance: none; width: 34px; height: 18px; border-radius: 999px; background: var(--border); position: relative; cursor: pointer; transition: background .2s; margin: 0; }
+  .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .2s; }
+  .switch input:checked::after { left: 18px; }
+  .switch input:checked { background: var(--c); }
+  footer { text-align: center; margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--border); font-size: .85rem; color: var(--muted); line-height: 1.7; }
+  @media (max-width: 520px) { .charts { grid-template-columns: 1fr; } .chart-box { height: 340px; } }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <div>
+      <h1>📡 Byte Us LoRa Environment Monitor</h1>
+      <p>ESP32 + SX1278 (433 MHz) → gateway → PHP/MySQL</p>
+    </div>
+    <div class="controls">
+      <label>Node <select id="nodeSelect" aria-label="Sender node"></select></label>
+      <label>History
+        <select id="limitSelect" aria-label="Number of readings">
+          <option value="50">Last 50</option><option value="200">Last 200</option><option value="1000">Last 1000</option>
+        </select>
+      </label>
+      <a class="btn" id="csvLink" href="api/readings.php?format=csv&limit=1000">⬇ CSV</a>
+      <button id="themeBtn" type="button">☀ Light</button>
+    </div>
+  </header>
+
+  <div class="error-banner" id="errorBanner"></div>
+
+  <div class="status-bar">
+    <span id="liveBadge" class="badge wait">WAITING</span>
+    <span>Last packet: <b id="lastSeen">--</b></span>
+    <span>Send interval: <b id="interval">--</b></span>
+    <span>Packet seq: <b id="seqInfo">--</b></span>
+    <span>Rejected API requests: <b id="rejected">--</b></span>
+    <span>Dashboard updated: <b id="updated">--</b></span>
+  </div>
+
+  <div class="cards">
+    <div class="card temp">
+      <h2>🌡 Temperature (BMP280)</h2>
+      <div class="value"><span id="tBmp">--</span><small>°C</small></div>
+      <div class="sub">DHT11: <span id="tDht">--</span> °C</div>
+    </div>
+    <div class="card hum">
+      <h2>💧 Humidity (DHT11)</h2>
+      <div class="value"><span id="hum">--</span><small>%</small></div>
+      <div class="sub">Relative humidity</div>
+    </div>
+    <div class="card pres">
+      <h2>🧭 Pressure (BMP280)</h2>
+      <div class="value"><span id="pres">--</span><small>hPa</small></div>
+      <div class="sub">Station pressure</div>
+    </div>
+  </div>
+
+  <div class="cards">
+    <div class="card sys">
+      <h2>📶 Signal (last packet)</h2>
+      <div class="value" id="rssiBox"><span id="rssi">--</span><small>dBm</small></div>
+      <div class="sub">SNR <span id="snr">--</span> dB · avg RSSI <span id="avgRssi">--</span> dBm · SF<span id="sf">--</span></div>
+    </div>
+    <div class="card sys">
+      <h2>📦 Packet delivery ratio</h2>
+      <div class="value" id="pdrBox"><span id="pdr">--</span><small>%</small></div>
+      <div class="sub"><span id="pdrDetail">--</span></div>
+    </div>
+    <div class="card sys">
+      <h2>🔋 Sender battery</h2>
+      <div class="value" id="vbatBox"><span id="vbat">--</span><small>V</small></div>
+      <div class="sub" id="vbatNote">Measured on GPIO35 divider</div>
+    </div>
+  </div>
+
+  <div class="charts">
+    <div class="chart-box">
+      <h3>Environment history</h3>
+      <div class="toggles" id="envToggles"></div>
+      <div class="chart-wrap"><canvas id="envChart"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <h3>Link quality history</h3>
+      <div class="toggles" id="linkToggles"></div>
+      <div class="chart-wrap"><canvas id="linkChart"></canvas></div>
+    </div>
+  </div>
+
+  <footer>
+    LoRa 433 MHz · ESP32 · XAMPP (PHP + MySQL) · Chart.js<br>
+    Team Byte Us — Tahsid • Akib • Armaan • Aryan • Enamul
+  </footer>
+</div>
+
+<script>
+const REFRESH_MS = 5000;
+const STALE_FACTOR = 3;          // "stale" after missing about 3 packets
+const $ = id => document.getElementById(id);
+const fmt = (v, d) => (v === null || v === undefined || Number.isNaN(v)) ? "--" : Number(v).toFixed(d);
+
+// ---------------- theme ----------------
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $("themeBtn").textContent = theme === "light" ? "🌙 Dark" : "☀ Light";
+  localStorage.setItem("theme", theme);
+  for (const ch of [envChart, linkChart]) {
+    if (!ch) continue;
+    for (const ax of Object.values(ch.options.scales)) {
+      ax.ticks.color = cssVar("--muted");
+      ax.grid.color = cssVar("--grid");
+      if (ax.title) ax.title.color = cssVar("--muted");
+    }
+    ch.update("none");
+  }
+}
+$("themeBtn").onclick = () => applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+
+// ---------------- charts ----------------
+function axis(position, title, show = true) {
+  return { position, display: show, title: { display: true, text: title, color: cssVar("--muted") },
+           ticks: { color: cssVar("--muted") }, grid: { color: cssVar("--grid"), drawOnChartArea: position === "left" } };
+}
+function series(label, color, yAxisID, hidden = false) {
+  return { label, data: [], borderColor: color, backgroundColor: color + "33", yAxisID, hidden,
+           tension: 0.3, pointRadius: 2, borderWidth: 2, spanGaps: false };
+}
+function makeChart(canvas, datasets, scales) {
+  return new Chart(canvas, {
+    type: "line",
+    data: { labels: [], datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: { legend: { display: false } },
+      scales: { x: { ticks: { color: cssVar("--muted"), maxTicksLimit: 8 }, grid: { color: cssVar("--grid") } }, ...scales }
+    }
+  });
+}
+
+const envChart = makeChart($("envChart"), [
+  series("Temp BMP280 (°C)", "#ef4444", "yT"),
+  series("Temp DHT11 (°C)", "#f97316", "yT", true),
+  series("Humidity (%)", "#10b981", "yH"),
+  series("Pressure (hPa)", "#3b82f6", "yP"),
+], { yT: axis("left", "°C"), yH: axis("right", "% RH"), yP: axis("right", "hPa") });
+
+const linkChart = makeChart($("linkChart"), [
+  series("RSSI (dBm)", "#a855f7", "yR"),
+  series("SNR (dB)", "#eab308", "yS"),
+], { yR: axis("left", "RSSI dBm"), yS: axis("right", "SNR dB") });
+
+// Toggle switches: hide a series and its axis (pressure has its own scale so it no longer flattens the others)
+function buildToggles(container, chart) {
+  chart.data.datasets.forEach((ds, i) => {
+    const label = document.createElement("label");
+    label.className = "switch";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = !ds.hidden;
+    input.style.setProperty("--c", ds.borderColor);
+    input.onchange = () => {
+      chart.setDatasetVisibility(i, input.checked);
+      const axisId = ds.yAxisID;
+      chart.options.scales[axisId].display = chart.data.datasets.some((d, j) => d.yAxisID === axisId && chart.isDatasetVisible(j));
+      chart.update("none");
+    };
+    label.append(input, document.createTextNode(ds.label));
+    container.append(label);
+  });
+}
+buildToggles($("envToggles"), envChart);
+buildToggles($("linkToggles"), linkChart);
+
+// ---------------- data ----------------
+let selectedNode = localStorage.getItem("node") || "";
+$("limitSelect").value = localStorage.getItem("limit") || "50";
+$("nodeSelect").onchange = e => { selectedNode = e.target.value; localStorage.setItem("node", selectedNode); refresh(); };
+$("limitSelect").onchange = e => { localStorage.setItem("limit", e.target.value); refresh(); };
+
+async function getJson(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  return body;
+}
+
+function quality(el, cls) { el.classList.remove("good", "fair", "poor"); if (cls) el.classList.add(cls); }
+function ago(s) {
+  if (s === null || s === undefined) return "--";
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  return `${(s / 3600).toFixed(1)} h ago`;
+}
+
+function updateNodes(nodes) {
+  const sel = $("nodeSelect");
+  const ids = nodes.map(n => n.node_id);
+  if (!ids.includes(selectedNode)) selectedNode = ids[0] || "";
+  if ([...sel.options].map(o => o.value).join() !== ids.join()) {
+    sel.replaceChildren(...ids.map(id => new Option(id, id)));
+  }
+  sel.value = selectedNode;
+}
+
+function updateStatus(stats) {
+  $("rejected").textContent = stats.rejected_requests;
+  const n = stats.nodes.find(x => x.node_id === selectedNode);
+  const badge = $("liveBadge");
+  if (!n) {
+    badge.className = "badge wait"; badge.textContent = "NO DATA";
+    return;
+  }
+  const limit = Math.max(30, (n.interval_s || 10) * STALE_FACTOR);
+  const stale = n.seconds_since_last > limit;
+  badge.className = "badge " + (stale ? "stale" : "ok");
+  badge.textContent = stale ? "STALE" : "LIVE";
+  badge.title = stale ? `No packet for more than ${limit} s` : "";
+  $("lastSeen").textContent = `${n.last.reg_date} (${ago(n.seconds_since_last)})`;
+  $("interval").textContent = n.interval_s ? `${n.interval_s} s` : "--";
+  $("seqInfo").textContent = `boot ${n.last.boot_id} · #${n.last.seq}`;
+
+  const l = n.last;
+  $("tBmp").textContent = fmt(l.t_bmp, 1);
+  $("tDht").textContent = fmt(l.t_dht, 1);
+  $("hum").textContent = fmt(l.humidity, 1);
+  $("pres").textContent = fmt(l.pressure, 1);
+
+  $("rssi").textContent = fmt(l.rssi, 0);
+  $("snr").textContent = fmt(l.snr, 1);
+  $("avgRssi").textContent = fmt(n.avg_rssi, 1);
+  $("sf").textContent = l.sf ?? "--";
+  quality($("rssiBox"), l.rssi === null ? null : l.rssi > -90 ? "good" : l.rssi > -110 ? "fair" : "poor");
+
+  $("pdr").textContent = fmt(n.pdr, 1);
+  $("pdrDetail").textContent = `${n.received} of ${n.expected} packets received (${n.lost} lost) in the last ${n.window} readings`;
+  quality($("pdrBox"), n.pdr === null ? null : n.pdr >= 95 ? "good" : n.pdr >= 80 ? "fair" : "poor");
+
+  $("vbat").textContent = l.vbat_mv === null ? "--" : (l.vbat_mv / 1000).toFixed(2);
+  $("vbatNote").textContent = l.vbat_mv === null ? "Not measured (no divider on GPIO35)" : "Measured on GPIO35 divider";
+  quality($("vbatBox"), l.vbat_mv === null ? null : l.vbat_mv > 3600 ? "good" : l.vbat_mv > 3400 ? "fair" : "poor");
+}
+
+function updateCharts(rows) {
+  const multiDay = rows.length > 1 && rows[0].reg_date.slice(0, 10) !== rows[rows.length - 1].reg_date.slice(0, 10);
+  const labels = rows.map(r => multiDay ? r.reg_date.slice(5, 16) : r.reg_date.slice(11, 19));
+  const cols = [["t_bmp", "t_dht", "humidity", "pressure"], ["rssi", "snr"]];
+  [envChart, linkChart].forEach((ch, c) => {
+    ch.data.labels = labels;
+    cols[c].forEach((key, i) => ch.data.datasets[i].data = rows.map(r => r[key]));
+    ch.update("none");
+  });
+}
+
+async function refresh() {
+  try {
+    const stats = await getJson("api/stats.php");
+    updateNodes(stats.nodes);
+    updateStatus(stats);
+    const limit = $("limitSelect").value;
+    const q = `node=${encodeURIComponent(selectedNode)}&limit=${limit}`;
+    $("csvLink").href = `api/readings.php?format=csv&${q}`;
+    if (selectedNode) {
+      const data = await getJson(`api/readings.php?${q}`);
+      updateCharts(data.readings);
+    }
+    $("updated").textContent = new Date().toLocaleTimeString();
+    $("errorBanner").style.display = "none";
+  } catch (err) {
+    $("errorBanner").textContent = `⚠ Cannot load data from the server: ${err.message}`;
+    $("errorBanner").style.display = "block";
+    $("liveBadge").className = "badge stale";
+    $("liveBadge").textContent = "OFFLINE";
+  }
+}
+
+applyTheme(localStorage.getItem("theme") || "dark");
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

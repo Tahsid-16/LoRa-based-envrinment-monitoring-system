@@ -1,0 +1,3 @@
+file,distance_m,environment,sf,sent,sender_log
+range_LOS_10m_SF7_gateway.txt,10,LOS,7,200,
+range_LOS_250m_SF7_gateway.txt,250,LOS,7,,range_LOS_250m_SF7_sender.txt

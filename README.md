@@ -1,466 +1,235 @@
 # 🌡️ LoRa Environment Monitoring System
 
-**Byte Us Team Project**  
-*Real-time environmental monitoring using ESP32, LoRa SX1278, and a web dashboard*
+**Byte Us Team Project** — real-time environmental monitoring with ESP32, LoRa SX1278 (433 MHz), PHP/MySQL and a web dashboard.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![ESP32](https://img.shields.io/badge/ESP32-Compatible-green)](https://www.espressif.com/)
-[![LoRa](https://img.shields.io/badge/LoRa-SX1278-blue)](https://www.semtech.com/lora)
-[![PHP](https://img.shields.io/badge/Backend-PHP/MySQL-purple)](https://www.php.net/)
-![Status](https://img.shields.io/badge/Status-Completed-brightgreen)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![ESP32](https://img.shields.io/badge/ESP32-Arduino_core_3.x-green)
+![LoRa](https://img.shields.io/badge/LoRa-SX1278_433MHz-blue)
+![PHP](https://img.shields.io/badge/Backend-PHP_8_/_MySQL-purple)
+![Status](https://img.shields.io/badge/Status-v2_in_testing-orange)
 
-## 📋 Table of Contents
-- [Project Overview](#-project-overview)
-- [Key Features](#-key-features)
-- [System Architecture](#-system-architecture)
-- [Hardware Requirements](#-hardware-requirements)
-- [Software Requirements](#-software-requirements)
-- [Installation Guide](#-installation-guide)
-- [File Structure](#-file-structure)
-- [Configuration](#-configuration)
-- [Usage](#-usage)
-- [Dashboard Features](#-dashboard-features)
+> **Version 2.** Adds the gateway firmware that was missing from v1, packet sequence numbers for
+> packet-loss measurement, link-quality logging (RSSI/SNR), a secured ingest API, deep sleep on the
+> sender, an upgraded dashboard, and scripts for the range, accuracy and power experiments.
+> See [PROJECT_PLAN.md](PROJECT_PLAN.md) for objectives and test plans.
+> Range, accuracy and power figures are **not yet measured** — fill them in from `docs/results/`.
+
+## Contents
+- [How it works](#-how-it-works)
+- [Repository layout](#-repository-layout)
+- [Hardware and wiring](#-hardware-and-wiring)
+- [Setup](#-setup)
+- [Running the experiments](#-running-the-experiments)
+- [API reference](#-api-reference)
 - [Troubleshooting](#-troubleshooting)
-- [Team Members](#-team-members)
-- [License](#-license)
+- [Team](#-team)
 
-## 🎯 Project Overview
-
-This project implements a complete IoT-based environmental monitoring system that collects real-time temperature, humidity, and pressure data using ESP32 microcontrollers with LoRa communication. The system transmits sensor readings wirelessly over long distances, stores them in a MySQL database, and visualizes the data on a responsive web dashboard with interactive charts.
-
-**Project Type:** University Course Project  
-**Course:** MP & I 
-**Duration:** 4 Weeks  
-**Team:** Byte Us
-
-## ✨ Key Features
-
-- **Real-time Monitoring**: Live environmental data collection and transmission
-- **Long-Range Communication**: LoRa technology for up to 2km range
-- **Multi-Sensor Integration**: DHT11 (temperature/humidity) + BMP280 (pressure)
-- **Web Dashboard**: Interactive visualization with Chart.js
-- **Database Storage**: MySQL for historical data retention
-- **Responsive Design**: Mobile-friendly interface
-- **Automatic Updates**: Real-time data refresh every 2 seconds
-- **Historical Analysis**: View up to 50 previous readings
-
-## 🏗️ System Architecture
+## 🏗️ How it works
 
 ```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                         SYSTEM ARCHITECTURE                              │
-└─────────────────────────────────────────────────────────────────────────┘
-
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│   SENSOR    │     │   ESP32     │     │   ESP32     │     │   WEB       │
-│   MODULE    │────▶│   WITH      │────▶│   LORA      │────▶│   SERVER    │
-│ (DHT11 +    │ I2C/│   LORA      │ LoRa│   RECEIVER  │HTTP │ (XAMPP)     │
-│  BMP280)    │ GPIO│   SENDER    │433MHz             │     │             │
-└─────────────┘     └─────────────┘     └─────────────┘     └─────────────┘
-                                                                    │
-                                                                    ▼
-                                                            ┌─────────────┐
-                                                            │   WEB       │
-                                                            │   DASHBOARD │
-                                                            │   (HTML/JS) │
-                                                            └─────────────┘
-                                                                    │
-                                                                    ▼
-                                                            ┌─────────────┐
-                                                            │   MYSQL     │
-                                                            │   DATABASE  │
-                                                            └─────────────┘
+ SENDER NODE (ESP32)                 GATEWAY (ESP32)                      SERVER (XAMPP)
+ BMP280: temp + pressure   LoRa      check CRC-8, ranges, duplicates      api/ingest.php
+ DHT11:  humidity + temp  ───────▶   add RSSI / SNR / freq. error  ─────▶  API key + validation
+ battery voltage          433 MHz    queue + retry if server is down HTTP  prepared SQL → MySQL
+ deep sleep between sends            (FreeRTOS upload task)        POST            │
+                                                                                   ▼
+                                                              index.html dashboard (Chart.js)
 ```
 
-## 🛠️ Hardware Requirements
+**LoRa packet** (plain text, ~45 bytes):
 
-### Components List
-
-| Component | Quantity | Specification | Purpose |
-|-----------|----------|---------------|---------|
-| ESP32 Development Board | 2 | ESP32-WROOM-32 | Microcontroller |
-| LoRa Module (SX1278) | 2 | 433MHz | Long-range communication |
-| DHT11 Sensor | 1 | Digital Temperature & Humidity | Environmental sensing |
-| BMP280 Sensor | 1 | I2C Pressure Sensor | Atmospheric pressure |
-| LoRa Antenna | 2 | 433MHz Spring Antenna | Signal transmission |
-| Breadboard | 2 | 830 points | Circuit assembly |
-| Jumper Wires | 20+ | Male-to-Male/Female | Connections |
-| USB Cable | 2 | Micro USB | Power & Programming |
-| Power Supply | Optional | 5V/2A | Extended operation |
-
-### 📍 Pin Connections
-
-#### **Transmitter (Sensor Node)**
 ```
-ESP32 GPIO      ->   Component
-──────────────────────────────────
-GPIO 4          ->   DHT11 Data
-GPIO 21 (SDA)   ->   BMP280 SDA
-GPIO 22 (SCL)   ->   BMP280 SCL
-GPIO 5 (SS)     ->   LoRa NSS
-GPIO 14         ->   LoRa RST
-GPIO 2          ->   LoRa DIO0
-3.3V            ->   All VCC pins
-GND             ->   All GND pins
+<node>,<boot>,<seq>,<t_bmp>,<t_dht>,<hum>,<press>,<vbat_mv>,<CRC-8 hex>
+N1,48213,1042,27.84,28.0,61.0,1006.42,3987,98
 ```
 
-#### **Receiver (Gateway)**
+- `boot` is a random number chosen each time the sender powers on; `seq` counts packets since then.
+  Gaps in `seq` are packets lost on air, so the system can measure its own **Packet Delivery Ratio**.
+- An empty field means that sensor failed on that reading; the rest of the packet is still used.
+- The radio's hardware CRC plus our CRC-8 drop corrupted packets; a private sync word (`0x34`)
+  ignores other LoRa traffic on 433 MHz.
+
+**Gateway → server JSON** (header `X-API-Key: <key>`):
+
+```json
+{"node_id":"N1","boot_id":48213,"seq":1042,"t_bmp":27.84,"t_dht":28.0,"humidity":61.0,
+ "pressure":1006.42,"vbat_mv":3987,"rssi":-87,"snr":7.25,"freq_error":-1520,"sf":7,"bw":125000,"gateway_id":"GW1"}
 ```
-ESP32 GPIO      ->   Component
-──────────────────────────────────
-GPIO 5 (SS)     ->   LoRa NSS
-GPIO 14         ->   LoRa RST
-GPIO 2          ->   LoRa DIO0
-GPIO 16 (RX2)   ->   Optional Serial
-GPIO 17 (TX2)   ->   Optional Serial
-3.3V            ->   LoRa VCC
-GND             ->   LoRa GND
+
+## 📁 Repository layout
+
+```
+firmware/
+  lora_sender/lora_sender.ino        sensor node: BMP280 + DHT11 + battery, LoRa TX, deep sleep
+  lora_receiver/lora_receiver.ino    gateway: LoRa RX, checks, RSSI/SNR, Wi-Fi upload with retry buffer
+  lora_receiver/config.example.h     copy to config.h: Wi-Fi, server URL, API key (git-ignored)
+  power_logger/power_logger.ino      INA219 current logger for the power experiment
+web/                                 copy this folder to C:\xampp\htdocs\lora-monitor\
+  index.html                         dashboard
+  api/ingest.php                     POST endpoint for the gateway (secured)
+  api/readings.php                   readings as JSON or CSV (filters: node, time range, test run)
+  api/stats.php                      per-node health: PDR, RSSI/SNR, last seen, rejected requests
+  lib/bootstrap.php                  shared DB/config helpers (blocked from the web)
+  config.example.php                 copy to config.php: DB login + API keys (git-ignored)
+database/
+  schema.sql                         MySQL schema + least-privilege user
+  migrate_v1_to_v2.sql               keeps old v1 data as readings_v1
+tests/
+  run_api_tests.py                   runs the API test suite on a temporary SQLite DB (no MySQL needed)
+  api_test.py                        security/validation tests T1–T18 + read endpoints
+  fake_gateway.py                    sends SIMULATED readings (testing/demo only — never for the report)
+  serial_logger.py                   saves ESP32 serial output with PC timestamps
+analysis/
+  range_analysis.py                  PDR / RSSI / SNR tables + path-loss fit
+  accuracy_analysis.py               bias / MAE / max deviation / RMSE vs a reference
+  power_analysis.py                  average current and battery-life projections
+docs/results/                        put your raw logs and generated tables here
 ```
 
-## 💻 Software Requirements
+## 🛠️ Hardware and wiring
 
-### Development Tools
-- **Arduino IDE** (v2.0 or later) - [Download](https://www.arduino.cc/en/software)
-- **XAMPP** (v8.0 or later) - [Download](https://www.apachefriends.org/)
-- **Modern Web Browser** (Chrome, Firefox, Edge)
-- **Serial Terminal** (Arduino Serial Monitor, Putty, or similar)
+| Component | Qty | Notes |
+|---|---|---|
+| ESP32 dev board (ESP32-WROOM-32) + expansion board | 2 | sender + gateway |
+| SX1278 Ra-02 LoRa module, 433 MHz, with antenna | 2 | never transmit without the antenna |
+| BMP280 (I2C) | 1 | address 0x76 (0x77 also detected) |
+| DHT11 | 1 | |
+| INA219 current sensor module | 1 | power experiment only, plus a third ESP32 or reuse the gateway |
+| 2 × 100 kΩ resistors | 1 pair | battery-voltage divider (optional) |
+| Battery: power bank or 18650 cell + holder | 1 | to run the sender away from USB |
 
-### Arduino Libraries
-Install via Arduino Library Manager:
-1. **LoRa** by Sandeep Mistry
-2. **Adafruit BMP280 Library**
-3. **DHT sensor library** by Adafruit
-4. **Adafruit Unified Sensor**
+**Both nodes — SX1278 (SPI):**
 
-### Database Requirements
-- MySQL 5.7 or later
-- PHP 7.4 or later
-- Apache Web Server
+| SX1278 | ESP32 |
+|---|---|
+| NSS | GPIO 5 |
+| SCK | GPIO 18 |
+| MISO | GPIO 19 |
+| MOSI | GPIO 23 |
+| RST | GPIO 14 |
+| DIO0 | GPIO 2 |
+| 3.3V / GND | 3.3V / GND |
 
-## 📥 Installation Guide
+**Sender only:** BMP280 SDA → GPIO 21, SCL → GPIO 22 · DHT11 DATA → GPIO 4 ·
+battery + → 100 kΩ → GPIO 35 → 100 kΩ → GND (optional; set `VBAT_PIN -1` if not fitted).
 
-### Step 1: Hardware Assembly
+## 📥 Setup
 
-1. **Transmitter Setup:**
-   - Connect DHT11 to ESP32 GPIO4
-   - Connect BMP280 to ESP32 I2C pins (GPIO21/22)
-   - Connect LoRa module as per pin mapping
-   - Attach 433MHz antenna to LoRa module
+### 1. Arduino IDE
+Board package **esp32 by Espressif (3.x)**, board **ESP32 Dev Module**. Libraries (Library Manager):
+**LoRa** (Sandeep Mistry), **Adafruit BMP280**, **Adafruit Unified Sensor**, **DHT sensor library** (Adafruit).
 
-2. **Receiver Setup:**
-   - Connect LoRa module to second ESP32
-   - Ensure antenna is properly connected
-   - Connect ESP32 to computer via USB
+### 2. Database
+1. Start **Apache** and **MySQL** in the XAMPP Control Panel.
+2. phpMyAdmin → SQL tab → paste and run [`database/schema.sql`](database/schema.sql).
+   Change the `lora_app` password in the file first.
+   - Upgrading from v1? Run [`database/migrate_v1_to_v2.sql`](database/migrate_v1_to_v2.sql) first; it keeps the old data in `readings_v1`.
 
-### Step 2: Database Setup
-
-1. **Start XAMPP:**
-   ```bash
-   # Start Apache and MySQL services
+### 3. Web server
+1. Copy the `web` folder to `C:\xampp\htdocs\lora-monitor`.
+2. Copy `config.example.php` to `config.php` and set the DB password and an API key. To generate a key:
+   ```powershell
+   C:\xampp\php\php.exe -r "echo bin2hex(random_bytes(24));"
+   ```
+3. Open http://localhost/lora-monitor/ — it shows **NO DATA** until the gateway sends something.
+4. Optional check without hardware (adds a simulated node `SIM1`; delete it afterwards with
+   `DELETE FROM readings WHERE node_id='SIM1';`):
+   ```powershell
+   python tests/fake_gateway.py --url http://localhost/lora-monitor --key YOUR_KEY --count 50 --interval 1
    ```
 
-2. **Create Database:**
-   ```sql
-   -- Run in phpMyAdmin or MySQL console
-   CREATE DATABASE env_monitor_db;
-   USE env_monitor_db;
-   
-   CREATE TABLE readings (
-       id INT AUTO_INCREMENT PRIMARY KEY,
-       temperature FLOAT NOT NULL,
-       humidity FLOAT NOT NULL,
-       pressure FLOAT NOT NULL,
-       reg_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-   );
-   ```
+### 4. Gateway (receiver)
+1. Copy `firmware/lora_receiver/config.example.h` to `config.h` and fill in Wi-Fi, the API key, and
+   `SERVER_URL` with the **PC's LAN IP** (`ipconfig` → IPv4 address), e.g. `http://192.168.0.105/lora-monitor/api/ingest.php`.
+2. Allow Apache through Windows Firewall on private networks.
+3. Upload `lora_receiver.ino`. Serial Monitor (115200) should show `# LoRa OK` and `# Wi-Fi connected`.
 
-3. **Database Configuration:**
-   Edit `db_connect.php` with your credentials:
-   ```php
-   <?php
-   $servername = "localhost";
-   $username = "root";      // Change if different
-   $password = "";          // Set your MySQL password
-   $dbname = "env_monitor_db";
-   ?>
-   ```
+### 5. Sender
+Upload `firmware/lora_sender/lora_sender.ino`. Settings at the top of the file:
 
-### Step 3: Upload Code to ESP32
+| Setting | Default | Notes |
+|---|---|---|
+| `NODE_ID` | `N1` | unique per sender |
+| `SEND_INTERVAL_S` | 10 | 3 for SF7 range tests; 10 / 60 / 300 for power tests |
+| `USE_DEEP_SLEEP` | 1 | 0 = stay awake (the old v1 behaviour, for comparison) |
+| `LORA_SF` | 7 | must be the same in sender and receiver |
+| `T_BMP_OFFSET` … `PRESS_OFFSET` | 0 | calibration from the accuracy experiment |
 
-1. **Transmitter (lora_sender.ino):**
-   - Open Arduino IDE
-   - Select ESP32 board (Tools → Board → ESP32 Dev Module)
-   - Set correct COM port
-   - Upload `lora_sender.ino` to transmitter ESP32
+Within one interval the gateway prints `RX,...,OK` and the dashboard turns **LIVE**.
 
-2. **Receiver (ESP32 with LoRa receiver code):**
-   - Upload receiver code (not included, needs separate receiver script)
-   - Ensure receiver is connected to computer for data forwarding
-
-### Step 4: Web Dashboard Setup
-
-1. **Place Files in XAMPP htdocs:**
-   ```
-   C:/xampp/htdocs/lora-monitor/
-   ├── index.html
-   ├── get_data.php
-   ├── save_data.php
-   ├── db_connect.php
-   └── lora_receiver.php (if using HTTP receiver)
-   ```
-
-2. **Configure Receiver Endpoint:**
-   - Update `save_data.php` to match your receiver's IP/endpoint
-   - Ensure CORS headers are properly set if needed
-
-3. **Access Dashboard:**
-   Open browser and navigate to:
-   ```
-   http://localhost/lora-monitor/
-   ```
-
-## 📁 File Structure
-
+### 6. Run the automated API tests
+```powershell
+python tests/run_api_tests.py
 ```
-LORA-ENVIRONMENT-MONITOR/
-├── ARDUINO_CODE/
-│   ├── lora_sender.ino          # ESP32 transmitter code
-│   └── lora_receiver.ino        # ESP32 receiver code (to be added)
-│
-├── WEB_DASHBOARD/
-│   ├── index.html               # Main dashboard interface
-│   ├── db_connect.php           # Database connection
-│   ├── save_data.php            # API to save incoming data
-│   ├── get_data.php             # API to fetch historical data
-│   └── assets/
-│       ├── css/
-│       │   └── style.css        # Additional styles (optional)
-│       └── js/
-│           └── custom.js        # Additional JavaScript (optional)
-│
-├── DATABASE/
-│   └── env_monitor_db.sql       # Database schema
-│
-├── DOCUMENTATION/
-│   ├── circuit_diagram.png      # Wiring diagram
-│   ├── pinout.png               # Pin configuration
-│   └── screenshots/             # Dashboard screenshots
-│
-└── README.md                    # This file
+Runs 22 security and validation tests on a temporary SQLite database (XAMPP's PHP is used automatically).
+To test your real XAMPP install instead: `python tests/api_test.py --url http://localhost/lora-monitor --key YOUR_KEY`
+(this adds rows for node `TEST`).
+
+## 🔬 Running the experiments
+
+Full procedures are in [PROJECT_PLAN.md §6](PROJECT_PLAN.md#6-test-plans). Short version:
+
+**Range / packet loss (O2).** Sender on battery with `SEND_INTERVAL_S 3`, `USE_DEEP_SLEEP 0`.
+At each distance, log the gateway for 200 packets:
+```powershell
+pip install pyserial
+python tests/serial_logger.py COM5 --out docs/results/LOS_250m_SF7_gateway.txt
 ```
+Write a manifest (`file,distance_m,environment,sf,sent,sender_log`) and run
+`python analysis/range_analysis.py docs/results/range_manifest.csv --out docs/results/range_results`.
+For SF12 set `LORA_SF 12` in **both** sketches and use an interval of at least 5 s (each packet takes over a second on air).
 
-## ⚙️ Configuration
+**Sensor accuracy (O3).** Run the node next to a reference instrument for 24 h, note reference values in
+`docs/results/accuracy_ref.csv` (`timestamp,temperature,humidity,pressure`), export the node data
+(`api/readings.php?format=csv&node=N1&from=...&to=...`) and run
+`python analysis/accuracy_analysis.py --node <export.csv> --ref docs/results/accuracy_ref.csv --qnh --altitude <site m>`.
 
-### LoRa Parameters
-Modify in `lora_sender.ino`:
-```cpp
-// LoRa frequency (adjust based on your region)
-#define LORA_FREQUENCY 433E6  // 433 MHz for EU/Asia
+**Power (O5).** Wire the INA219 in series with the sender's supply, flash `power_logger.ino` on a spare
+ESP32, log it with `serial_logger.py`, and run
+`python analysis/power_analysis.py --log <log> --states docs/results/power_states.csv`.
 
-// Spreading factor (range vs data rate trade-off)
-LoRa.setSpreadingFactor(7);    // Range: 6-12, higher = longer range
+Graphs are produced when matplotlib is installed: `pip install matplotlib`.
 
-// Signal bandwidth
-LoRa.setSignalBandwidth(125E3); // 125 kHz (standard)
+## 📡 API reference
 
-// Coding rate
-LoRa.setCodingRate4(5);        // Error correction: 5-8
-```
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `api/ingest.php` | POST | store one reading. `201` saved · `400` invalid · `401` bad key · `403` gateway mismatch · `405` · `409` duplicate · `413` too large · `415` not JSON |
+| `api/readings.php` | GET | `node`, `limit`, `from`, `to`, `run`, `format=csv` |
+| `api/stats.php` | GET | per node: PDR, lost packets, avg/min RSSI, avg SNR, interval, seconds since last packet |
 
-### Transmission Interval
-Change in `loop()` function:
-```cpp
-delay(5000);  // 5 seconds between transmissions
-// delay(10000);  // 10 seconds for battery saving
-```
-
-### Web Dashboard Settings
-Modify in JavaScript section of `index.html`:
-```javascript
-// Data refresh interval (milliseconds)
-setInterval(fetchData, 2000);  // Update every 2 seconds
-
-// Number of historical points to display
-const historyPoints = 50;  // Last 50 readings
-```
-
-## 🚀 Usage
-
-### Starting the System
-
-1. **Power Up Hardware:**
-   - Connect transmitter to power source
-   - Connect receiver to computer/USB power
-   - Ensure antennas are vertical for best range
-
-2. **Monitor Serial Output:**
-   ```
-   Transmitter Serial Output:
-   Starting LoRa Sender...
-   LoRa Initializing OK!
-   Sending packet: 25.5,65.2,1013.2
-   
-   Receiver Serial Output (if implemented):
-   Received packet: 25.5,65.2,1013.2
-   RSSI: -45, SNR: 12.5
-   ```
-
-3. **Access Dashboard:**
-   - Open `http://localhost/lora-monitor/`
-   - Data should appear within 10 seconds
-
-### Testing the System
-
-1. **Sensor Verification:**
-   - Breathe on DHT11 sensor → Humidity should increase
-   - Warm sensor with fingers → Temperature should increase
-   - Change altitude → Pressure should change
-
-2. **Range Testing:**
-   - Start with devices close together
-   - Gradually increase distance
-   - Monitor RSSI values (higher negative = weaker signal)
-
-3. **Database Verification:**
-   Check phpMyAdmin to confirm data is being stored:
-   ```sql
-   SELECT * FROM readings ORDER BY id DESC LIMIT 5;
-   ```
-
-## 📊 Dashboard Features
-
-### Real-time Display
-- **Temperature Card**: Red gradient with thermometer icon
-- **Humidity Card**: Green gradient with cloud icon  
-- **Pressure Card**: Blue gradient with gauge icon
-
-### Interactive Charts
-1. **Historical Trends Chart:**
-   - Line graph showing last 50 readings
-   - Toggle visibility of each parameter
-   - Smooth bezier curves for visualization
-
-2. **Latest Readings Bar Chart:**
-   - Comparison of current sensor values
-   - Color-coded bars for quick assessment
-   - Auto-scaling Y-axis
-
-### Additional Features
-- **Auto-refresh**: Updates every 2 seconds
-- **Responsive Design**: Works on mobile and desktop
-- **Timestamp Display**: Shows last update time
-- **Team Information**: Footer with contributor names
+Rejected requests are stored in the `ingest_log` table.
 
 ## 🔧 Troubleshooting
 
-### Common Issues & Solutions
+| Symptom | Check |
+|---|---|
+| Gateway: `POST failed (-1)` | `SERVER_URL` must be the PC's LAN IP, not `localhost`; Apache running; firewall |
+| Gateway: `POST failed (401)` | API key in `config.h` ≠ `web/config.php` |
+| Gateway: `POST failed (503)` | DB login in `web/config.php` wrong, or MySQL stopped |
+| Gateway prints nothing on RX | same `LORA_SF` / sync word on both nodes; antenna fitted; wiring |
+| Many `CRC` lines | weak signal or interference: move closer, check antennas |
+| Dashboard shows **STALE** | no packet for 3× the send interval: sender battery, range, gateway Wi-Fi |
+| Sender `BMP280 not found` | SDA/SCL swapped, or 3.3 V missing; packet is still sent with the other values |
+| Battery shows `--` | no divider on GPIO 35 (expected if not fitted) |
 
-| Issue | Possible Cause | Solution |
-|-------|---------------|----------|
-| No data on dashboard | Database not connected | Check `db_connect.php` credentials |
-| LoRa not initializing | Wrong pins or frequency | Verify pin connections in code |
-| Sensors not reading | Wiring issues or power | Check 3.3V and GND connections |
-| Dashboard not loading | File path incorrect | Ensure files are in htdocs folder |
-| Data not updating | JavaScript errors | Check browser console (F12) |
-| Poor LoRa range | Antenna orientation | Keep antennas vertical and unobstructed |
+## 👥 Team
 
-### Serial Debug Messages
-Enable debug output by adding to `setup()`:
-```cpp
-Serial.begin(115200);
-while (!Serial);  // Wait for serial connection
-Serial.println("Debug mode enabled");
-```
+| Name | Role |
+|---|---|
+| **Tahsid** | Project lead, system architecture and integration |
+| **Akib** | Hardware, circuit and sensor integration |
+| **Armaan** | ESP32 programming and LoRa configuration |
+| **Aryan** | Dashboard and backend API |
+| **Enamul** | MySQL and data management |
 
-### Testing Individual Components
-1. **Test DHT11 Alone:**
-   ```cpp
-   #include "DHT.h"
-   DHT dht(4, DHT11);
-   void setup() { Serial.begin(115200); dht.begin(); }
-   void loop() { 
-     Serial.print("Temp: "); Serial.println(dht.readTemperature());
-     delay(2000); 
-   }
-   ```
-
-2. **Test LoRa Alone:**
-   ```cpp
-   #include <LoRa.h>
-   void setup() {
-     LoRa.begin(433E6);
-     LoRa.beginPacket();
-     LoRa.print("TEST");
-     LoRa.endPacket();
-   }
-   ```
-
-## 👥 Team Members
-
-**Byte Us Team** - MP&I Course Project
-
-| Name | Role | Contribution |
-|------|------|--------------|
-| **Tahsid** | Project Lead | System architecture & integration |
-| **Akib** | Hardware Specialist | Circuit design & sensor integration |
-| **Armaan** | Software Developer | ESP32 programming & LoRa configuration |
-| **Aryan** | Web Developer | Dashboard design & backend API |
-| **Enamul** | Database Engineer | MySQL setup & data management |
-
-### Project Timeline
-- **Week 1**: Research & component selection
-- **Week 2**: Hardware assembly & testing
-- **Week 3**: Software development & integration
-- **Week 4**: Dashboard development & final testing
+Course: MP&I, Metropolitan University, Sylhet.
 
 ## 📄 License
+MIT — see [LICENSE](LICENSE).
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-```
-MIT License
-
-Copyright (c) 2024 Byte Us Team
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-```
-
-## 🔗 Useful Resources
-
-- [ESP32 Official Documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/)
-- [LoRa SX1278 Datasheet](https://www.semtech.com/uploads/documents/DS_SX1276-7-8-9_W_APP_V5.pdf)
-- [Arduino LoRa Library](https://github.com/sandeepmistry/arduino-LoRa)
-- [Chart.js Documentation](https://www.chartjs.org/docs/latest/)
-- [XAMPP Documentation](https://www.apachefriends.org/docs/)
-
-## 🙏 Acknowledgments
-
-- **Course Instructor**: For guidance and support
-- **University**: For providing laboratory facilities
-- **Open Source Community**: For libraries and tools
-- **Semtech**: For LoRa technology documentation
-
----
-
-**⭐ If you find this project useful, please consider giving it a star on GitHub!**
-
-*Last Updated: 1 December 2025*  
-*Project Status: Completed*  
-*Course: IoT and Embedded Systems*
-
----
-
-**Note for Future Development:**
-- Consider adding MQTT protocol for better scalability
-- Implement data export functionality (CSV/PDF)
-- Add alert/notification system for threshold values
-- Include battery level monitoring for remote nodes
-- Develop mobile app companion
+## 🔗 References
+- [Arduino LoRa library](https://github.com/sandeepmistry/arduino-LoRa)
+- [Semtech SX1276/77/78/79 datasheet](https://www.semtech.com/products/wireless-rf/lora-connect/sx1278)
+- [Chart.js documentation](https://www.chartjs.org/docs/latest/)
+- [ESP32 Arduino core documentation](https://docs.espressif.com/projects/arduino-esp32/en/latest/)

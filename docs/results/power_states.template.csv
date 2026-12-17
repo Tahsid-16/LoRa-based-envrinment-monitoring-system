@@ -1,0 +1,4 @@
+state,current_mA,duration_s
+boot + sensor read,0,0
+LoRa TX,0,0
+sleep,0,
